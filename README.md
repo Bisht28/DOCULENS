@@ -42,6 +42,8 @@ Measured on a 12-page German exam regulations PDF with 24 German and English que
 
 With `llama3` writing the answers, 20 of 21 end-to-end questions were answered correctly; the one counted as a miss was correct but phrased differently from what the check looked for.
 
+Across languages, 13 questions covering every combination of English and German questions and documents (including OCR on an image) were all answered with the right fact and in the language of the question.
+
 ## Tech stack
 
 | Part | Tools |
@@ -167,7 +169,9 @@ frontend/
 
 ## Limitations
 
-- Answer quality is bounded by the local model. `llama3` (8B) occasionally phrases answers loosely or replies in English to a German question mid-conversation. A larger model via `OLLAMA_MODEL` improves this without code changes.
+- Answer quality is bounded by the local model. `llama3` (8B) occasionally phrases answers loosely. A larger model via `OLLAMA_MODEL` improves this without code changes.
+- Only English and German have been tested. French and Spanish documents are detected but untested.
+- Questions in one language about documents in another make one extra model call (the question is translated for keyword search), adding 1–2 seconds.
 - Uploads are processed inside the request, so a large scanned PDF makes the upload wait.
 - Answers arrive all at once rather than streaming.
 - There is no user authentication; it is meant to run locally.

@@ -1,7 +1,12 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
 
-from app.schemas.query import QueryRequest, QueryResponse
-from app.services.vector_store import VectorStore
+from app.config import settings
+from app.database import AsyncSessionLocal
+from app.models.document import Document
+from app.schemas.query import AnswerResponse, QueryRequest, SearchResponse, Source
+from app.services import llm
+from app.services.retriever import retrieve
 
 
 router = APIRouter(
@@ -9,29 +14,117 @@ router = APIRouter(
     tags=["Query"],
 )
 
-vector_store = VectorStore()
 
-
-@router.post(
-    "/",
-    response_model=QueryResponse,
-)
-async def ask_question(
+async def find_sources(
     request: QueryRequest,
-):
-    results = vector_store.search(
-        document_id=request.document_id,
-        query=request.question,
+    questions: list[str] | None = None,
+    expand: bool = False,
+) -> list[Source]:
+    """Retrieve matching chunks and label each with its document's filename.
+
+    With several `questions`, each is searched and the results are interleaved,
+    so every phrasing contributes its best matches.
+    """
+    rankings = [
+        await retrieve(
+            question,
+            document_id=request.document_id,
+            top_k=request.top_k,
+            expand=expand,
+        )
+        for question in (questions or [request.question])
+    ]
+
+    hits, seen = [], set()
+    for position in range(max((len(r) for r in rankings), default=0)):
+        for ranking in rankings:
+            if position < len(ranking):
+                hit = ranking[position]
+                key = (hit["document_id"], hit["chunk_index"])
+                if key not in seen:
+                    seen.add(key)
+                    hits.append(hit)
+    hits = hits[: (request.top_k or settings.TOP_K) + 2 * (len(rankings) - 1)]
+
+    if not hits:
+        return []
+
+    ids = {hit["document_id"] for hit in hits}
+    async with AsyncSessionLocal() as session:
+        rows = await session.execute(
+            select(Document.id, Document.filename).where(Document.id.in_(ids))
+        )
+        filenames = dict(rows.all())
+
+    return [
+        Source(filename=filenames.get(hit["document_id"]), **hit)
+        for hit in hits
+    ]
+
+
+@router.post("/", response_model=SearchResponse)
+async def semantic_search(request: QueryRequest):
+    """Return the chunks most relevant to the question, best first."""
+    return SearchResponse(
+        question=request.question,
+        results=await find_sources(request),
     )
 
-    documents = results.get(
-        "documents",
-        [[]]
-    )[0]
 
-    context = "\n".join(documents)
+async def whole_documents(document_id: int | None) -> list[tuple[str, str]] | None:
+    """Full text of the documents in scope, if together they are short enough."""
+    query = select(Document.filename, Document.content).where(Document.chunk_count > 0)
+    if document_id is not None:
+        query = query.where(Document.id == document_id)
 
-    return QueryResponse(
+    async with AsyncSessionLocal() as session:
+        documents = (await session.execute(query)).all()
+
+    if sum(len(content or "") for _, content in documents) > settings.FULL_CONTEXT_CHARS:
+        return None
+    return [(filename, content) for filename, content in documents]
+
+
+NO_CONTEXT_ANSWER = "I could not find anything relevant in the uploaded documents."
+
+
+@router.post("/ask", response_model=AnswerResponse)
+async def ask_question(request: QueryRequest):
+    """Answer the question from the most relevant chunks, with sources."""
+    # Keep the last few turns only; older ones rarely matter and cost context.
+    history = [(turn.role, turn.text) for turn in request.history[-6:]]
+    rewritten = await llm.standalone_question(request.question, history)
+
+    # Search with the question as asked and, for follow-ups, the rewritten
+    # form too. If the rewrite wrongly dragged in the earlier topic, the
+    # original wording still brings back the right passages.
+    questions = [request.question]
+    if rewritten.strip().lower() != request.question.strip().lower():
+        questions.append(rewritten)
+
+    sources = await find_sources(request, questions=questions, expand=True)
+
+    if not sources:
+        return AnswerResponse(
+            question=request.question,
+            answer=NO_CONTEXT_ANSWER,
+            model=llm.model_name(),
+            sources=[],
+        )
+
+    try:
+        passages = await whole_documents(request.document_id) or [
+            (s.filename or f"document {s.document_id}", s.text) for s in sources
+        ]
+        answer = await llm.generate(
+            llm.build_prompt(request.question, passages, history)
+        )
+    except llm.LLMError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    return AnswerResponse(
         question=request.question,
-        answer=context,
+        answer=answer,
+        model=llm.model_name(),
+        sources=sources,
     )

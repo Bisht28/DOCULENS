@@ -1,43 +1,47 @@
-
-
 DocuLens API Endpoints
 ======================
 
-Base URL
-http://127.0.0.1:8000
+Base URL:    http://127.0.0.1:8000
+Swagger UI:  http://127.0.0.1:8000/docs
 
-1. Health Check
-GET http://127.0.0.1:8000/
-Purpose: Check if API is running.
+Health
+------
+GET /
+    Check that the API is running.
 
-2. Upload Document
-POST http://127.0.0.1:8000/documents/upload
-Body: form-data
-Field: file (File)
-Purpose: Upload a document, extract text, detect language, store in SQLite and ChromaDB.
+Documents
+---------
+POST /documents/upload
+    Body: form-data, field "file".
+    Accepts .txt .pdf .docx .png .jpg .jpeg, up to MAX_UPLOAD_SIZE_MB (50).
+    Extracts text, detects language, splits into chunks and embeds them.
+    Errors: 400 empty file, 413 too large, 415 unsupported type, 422 unreadable file.
 
-3. Get All Documents
-GET http://127.0.0.1:8000/documents/
-Purpose: Return all uploaded documents.
+GET /documents/
+    All documents, newest first, without their full text.
 
-4. Semantic Search
-POST http://127.0.0.1:8000/query/
-Header: Content-Type: application/json
-Example Body:
-{
-  "question": "What is this document about?"
-}
-Purpose: Search documents using ChromaDB and return relevant text.
+GET /documents/{id}
+    One document including its extracted text.
 
-Planned Endpoints
------------------
-GET http://127.0.0.1:8000/documents/{id}
-GET http://127.0.0.1:8000/documents/{id}/download
-DELETE http://127.0.0.1:8000/documents/{id}
-POST http://127.0.0.1:8000/query/ask
+GET /documents/{id}/download
+    The original uploaded file.
 
-Swagger UI
-http://127.0.0.1:8000/docs
+DELETE /documents/{id}
+    Remove the document, its file and its embeddings. Returns 204.
 
-OpenAPI JSON
-http://127.0.0.1:8000/openapi.json
+Query
+-----
+POST /query/
+    Semantic search. Returns the best-matching chunks with scores.
+    Body: {"question": "...", "document_id": 1, "top_k": 5}
+    document_id and top_k are optional; without document_id every document is searched.
+
+POST /query/ask
+    Same body. Retrieves chunks, then asks the LLM (Ollama) to answer from them.
+    Returns {"question", "answer", "model", "sources": [...]}.
+    Error: 503 if Ollama is not reachable.
+
+Analytics
+---------
+GET /analytics/summary
+    Document, chunk and character totals, plus counts by language and file type.

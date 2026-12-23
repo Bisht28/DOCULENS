@@ -6,3 +6,6 @@ node_modules/
 chroma_db/
 *.db
 .DS_Store
+backend/uploads/
+.pytest_cache/
+frontend/dist/

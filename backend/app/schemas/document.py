@@ -1,23 +1,21 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
-class DocumentBase(BaseModel):
+class DocumentSummary(BaseModel):
+    """What the list endpoint returns: everything except the full text."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
     filename: str
     file_type: str
     language: Optional[str] = None
-
-
-class DocumentCreate(DocumentBase):
-    content: Optional[str] = None
-
-
-class DocumentResponse(DocumentBase):
-    id: int
-    content: Optional[str]
+    chunk_count: int = 0
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+
+class DocumentResponse(DocumentSummary):
+    content: Optional[str] = None

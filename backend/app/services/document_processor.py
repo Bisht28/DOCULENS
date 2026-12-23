@@ -1,14 +1,56 @@
+import re
+from collections import Counter
 from pathlib import Path
 
 import fitz
 from docx import Document as DocxDocument
-from easyocr import Reader
 from lingua import Language, LanguageDetectorBuilder
+
+
+SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg"}
+
+_RULE_LINE = re.compile(r"[_\-=·.\s]{3,}")
+_PAGE_NUMBER = re.compile(r"\d{1,5}")
+
+
+def clean_pages(pages: list[str]) -> str:
+    """Join page texts, dropping what is page furniture rather than content.
+
+    Running headers and footers repeat on most pages; left in, they end up in
+    every chunk and drown out what the chunk is actually about.
+    """
+    line_pages = Counter(
+        line.strip()
+        for page in pages
+        for line in set(page.splitlines())
+        if line.strip()
+    )
+    repeated = {
+        line
+        for line, count in line_pages.items()
+        if len(pages) >= 3 and count >= 0.6 * len(pages)
+    }
+
+    cleaned = []
+    for page in pages:
+        lines = [line.strip() for line in page.splitlines()]
+        lines = [
+            line
+            for line in lines
+            if line and line not in repeated and not _RULE_LINE.fullmatch(line)
+        ]
+        # A bare number at the very top or bottom of a page is its page number.
+        if lines and _PAGE_NUMBER.fullmatch(lines[0]):
+            lines = lines[1:]
+        if lines and _PAGE_NUMBER.fullmatch(lines[-1]):
+            lines = lines[:-1]
+        cleaned.append("\n".join(lines))
+    return "\n".join(cleaned)
 
 
 class DocumentProcessor:
     def __init__(self):
-        self.ocr_reader = Reader(["en"], gpu=False)
+        self._ocr_reader = None
 
         self.language_detector = (
             LanguageDetectorBuilder
@@ -21,7 +63,16 @@ class DocumentProcessor:
             .build()
         )
 
-    async def extract_text(self, file_path: str) -> str:
+    @property
+    def ocr_reader(self):
+        # EasyOCR loads large models, so only pay for it on the first image.
+        if self._ocr_reader is None:
+            from easyocr import Reader
+
+            self._ocr_reader = Reader(["en"], gpu=False)
+        return self._ocr_reader
+
+    def extract_text(self, file_path: str) -> str:
         path = Path(file_path)
 
         suffix = path.suffix.lower()
@@ -41,14 +92,9 @@ class DocumentProcessor:
         return ""
 
     def extract_pdf_text(self, file_path: str) -> str:
-        document = fitz.open(file_path)
-
-        text = ""
-
-        for page in document:
-            text += page.get_text()
-
-        return text
+        with fitz.open(file_path) as document:
+            pages = [page.get_text() for page in document]
+        return clean_pages(pages)
 
     def extract_docx_text(self, file_path: str) -> str:
         document = DocxDocument(file_path)
@@ -63,6 +109,9 @@ class DocumentProcessor:
         return "\n".join([result[1] for result in results])
 
     def detect_language(self, text: str) -> str:
+        if not text.strip():
+            return "unknown"
+
         detected = self.language_detector.detect_language_of(text)
 
         if not detected:
