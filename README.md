@@ -1,11 +1,26 @@
 # DocuLens
 
+[![Tests](https://github.com/Bisht28/DOCULENS/actions/workflows/test.yml/badge.svg)](https://github.com/Bisht28/DOCULENS/actions/workflows/test.yml)
+
 Ask questions about your documents and get answers with the passages they came from.
 
-DocuLens is a multilingual document Q&A app (retrieval-augmented generation). You upload PDFs, Word files, text files or scanned images; it extracts the text, indexes it, and answers questions in English or German using a local LLM. Everything runs on your own machine, so documents never leave it.
+DocuLens is a multilingual document Q&A app (retrieval-augmented generation). You upload PDFs, Word files, text files or scanned images; it extracts the text, indexes it, and answers questions in English or German, citing the passages it used.
 
+It runs in two ways from the same code:
 
-**Live demo:** https://doculens-studio.vercel.app (free hosting: the first request after a quiet spell takes about a minute while the backend wakes up, and uploads are cleared when it restarts).
+- **Locally, fully private:** local embedding model, local LLM through Ollama and image OCR. Documents never leave your machine.
+- **Hosted, for free:** the same app on free cloud plans, with embeddings and answers from free APIs, in about 250 MB of memory.
+
+**Live demo: [doculens-studio.vercel.app](https://doculens-studio.vercel.app)**. It runs on free hosting: the first request after a quiet spell takes about a minute while the backend wakes up, and uploaded documents are cleared when it restarts. Try uploading a PDF or Word file and asking about it in English or German.
+
+## Highlights
+
+- **Cross-language answers.** Ask in English about a German document, or the reverse; the reply comes back in the language of the question.
+- **Measured retrieval quality.** On a German exam regulations PDF, the right passage was found for 24 of 24 English and German questions. Every change to retrieval was checked against this set (see [Retrieval quality](#retrieval-quality)).
+- **Hybrid search.** Meaning-based search and keyword search (BM25) are combined, so both paraphrased questions and exact terms like module numbers are found.
+- **Swappable providers.** Embeddings (local `bge-m3` or Cohere) and the answering model (local Ollama or Groq) are chosen by configuration, with no code changes.
+- **Runs on 512 MB.** The hosted build drops torch and OCR and uses a low-memory language detector, going from several GB to about 250 MB with six documents indexed.
+- **Tested.** 54 pytest tests run on every push with GitHub Actions; the language model is replaced by a stub, so the tests need no API keys or Ollama.
 
 ## Features
 
@@ -23,15 +38,26 @@ DocuLens is a multilingual document Q&A app (retrieval-augmented generation). Yo
 Upload ─► extract text ─► clean ─► split into chunks ─► embed ─► ChromaDB
                                                             └──► SQLite (metadata, full text)
 
-Question ─► rewrite follow-ups ─► hybrid search ─► top chunks + neighbours ─► Ollama ─► answer + sources
+Question ─► rewrite follow-ups ─► hybrid search ─► top chunks + neighbours ─► LLM ─► answer + sources
 ```
+
+Where each step runs depends on the setup:
+
+| Step | Local | Hosted (live demo) |
+|---|---|---|
+| Frontend | Vite dev server | Vercel |
+| Backend | FastAPI on your machine | FastAPI on Render (free, 512 MB) |
+| Embeddings | `BAAI/bge-m3` in-process | Cohere `embed-multilingual-v3.0` |
+| Answers | Ollama, `llama3` | Groq, `openai/gpt-oss-20b` |
+| Image OCR | EasyOCR | Not available (too large for 512 MB) |
 
 1. **Extraction.** PyMuPDF for PDFs, python-docx for Word, EasyOCR for images. Running page headers, footers and page numbers are removed so they don't pollute every chunk.
 2. **Chunking.** Text is split at paragraph, line or sentence boundaries into ~600-character chunks with 100 characters of overlap.
-3. **Embedding.** Chunks are embedded with [`BAAI/bge-m3`](https://huggingface.co/BAAI/bge-m3), a multilingual model, and stored in ChromaDB.
+3. **Embedding.** Chunks are embedded with a multilingual model and stored in ChromaDB: [`BAAI/bge-m3`](https://huggingface.co/BAAI/bge-m3) locally, or Cohere's `embed-multilingual-v3.0` when hosted.
 4. **Hybrid retrieval.** Each question is searched two ways: by meaning (embeddings) and by keyword (BM25, which catches exact terms like module numbers). The two rankings are merged with reciprocal rank fusion. Each hit also brings along the chunk that follows it, since a heading and its value often land in neighbouring chunks.
 5. **Short documents are sent whole.** If the documents in scope total under ~12,000 characters, the model gets their full text, which lets it answer broad questions like "what is this about?".
-6. **Answer.** The passages go to a local Ollama model with instructions to answer only from them.
+6. **Cross-language search.** A question is also searched translated into the languages of the documents, so an English question can match German wording exactly.
+7. **Answer.** The passages go to the LLM with instructions to answer only from them, in the language of the question.
 
 ### Retrieval quality
 
@@ -47,16 +73,19 @@ With `llama3` writing the answers, 20 of 21 end-to-end questions were answered c
 
 Across languages, 13 questions covering every combination of English and German questions and documents (including OCR on an image) were all answered with the right fact and in the language of the question.
 
+The hosted setup (Cohere embeddings, Groq answers) was checked with the same kind of test: 12 of 12 English and German questions were answered with the right fact. The image question was left out, since the hosted version has no OCR.
+
 ## Tech stack
 
 | Part | Tools |
 |---|---|
 | Backend | FastAPI, SQLAlchemy (async SQLite), Pydantic |
-| Retrieval | ChromaDB, sentence-transformers (`bge-m3`), BM25 |
+| Retrieval | ChromaDB, sentence-transformers (`bge-m3`) or Cohere embeddings, BM25 |
 | Extraction | PyMuPDF, python-docx, EasyOCR, Lingua (language detection) |
-| LLM | Ollama (`llama3` by default) |
+| LLM | Ollama (`llama3`) locally, Groq (`gpt-oss-20b`) when hosted |
 | Frontend | React 18, Vite, Tailwind CSS, TanStack Query, Zustand, Recharts |
 | Tests | pytest, GitHub Actions |
+| Hosting | Vercel (frontend), Render (backend) |
 
 ## Getting started
 
@@ -163,17 +192,21 @@ backend/
     services/
       document_processor.py   Text extraction and PDF cleanup
       ingestion.py            Chunking
-      embedder.py             Embedding model
+      embedder.py             Embeddings: local model or Cohere
       vector_store.py         ChromaDB access
       keyword_index.py        BM25 keyword search
       retriever.py            Hybrid search and fusion
-      llm.py                  Prompts and Ollama client
+      llm.py                  Prompts; Ollama and Groq clients
   tests/
+  requirements.txt         Full local install (adds torch, models, OCR)
+  requirements-server.txt  Slim install for the hosted backend
 frontend/
   src/
     pages/               Dashboard, Documents, Ask, Analytics
     hooks/, lib/api.js   API calls
     store/               Conversation state
+  vercel.json            Frontend routing on Vercel
+render.yaml              Render blueprint for the hosted backend
 ```
 
 ## Deploying for free
@@ -218,9 +251,10 @@ GROQ_API_KEY=...
 
 ## Limitations
 
-- Answer quality is bounded by the local model. `llama3` (8B) occasionally phrases answers loosely. A larger model via `OLLAMA_MODEL` improves this without code changes.
+- Answer quality is bounded by the model. Locally, `llama3` (8B) occasionally phrases answers loosely; a larger model via `OLLAMA_MODEL` improves this without code changes.
 - Only English and German have been tested. French and Spanish documents are detected but untested.
 - Questions in one language about documents in another make one extra model call (the question is translated for keyword search), adding 1–2 seconds.
 - Uploads are processed inside the request, so a large scanned PDF makes the upload wait.
 - Answers arrive all at once rather than streaming.
-- There is no user authentication; it is meant to run locally.
+- There is no user authentication, so anyone who can reach a deployment can upload and delete documents.
+- The hosted version keeps documents only until the backend restarts (see [Limits of the free setup](#limits-of-the-free-setup)).
