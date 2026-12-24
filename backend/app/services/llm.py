@@ -35,6 +35,14 @@ REWRITE_PROMPT = (
 )
 
 
+_LANGUAGE_NAMES = {"en": "English", "de": "German", "fr": "French", "es": "Spanish"}
+
+TRANSLATE_PROMPT = (
+    "Translate the user's search query into {language}. Keep names, numbers "
+    "and codes unchanged. Reply with the translation only, nothing else."
+)
+
+
 def _format_history(history: list[tuple[str, str]]) -> str:
     return "\n".join(f"{role.capitalize()}: {text}" for role, text in history)
 
@@ -43,6 +51,7 @@ def build_prompt(
     question: str,
     passages: list[tuple[str, str]],
     history: list[tuple[str, str]] = (),
+    answer_language: str | None = None,
 ) -> str:
     """`passages` is a list of (source filename, text); `history` of (role, text)."""
     context = "\n\n".join(
@@ -51,9 +60,13 @@ def build_prompt(
     conversation = (
         f"Conversation so far:\n{_format_history(history)}\n\n" if history else ""
     )
+    # Small models drift into the documents' language when it differs from
+    # the question's, so name the answer language outright.
+    language = _LANGUAGE_NAMES.get(answer_language or "")
+    instruction = f"\n\nAnswer in {language}." if language else ""
     return (
         f"{context}\n\n--- End of documents ---\n\n"
-        f"{conversation}Question: {question}"
+        f"{conversation}Question: {question}{instruction}"
     )
 
 
@@ -61,9 +74,13 @@ async def standalone_question(question: str, history: list[tuple[str, str]]) -> 
     """Resolve a follow-up question against the conversation so it can be searched for."""
     if not history:
         return question
+    # Follow-ups almost always refer to the latest exchange; giving a small
+    # model the whole conversation makes it rewrite an older question instead.
+    recent = list(history)[-2:]
     try:
         rewritten = await generate(
-            f"{_format_history(history)}\nUser: {question}",
+            f"Conversation:\n{_format_history(recent)}\n\n"
+            f"Question to rewrite: {question}",
             system=REWRITE_PROMPT,
         )
     except LLMError:
@@ -119,3 +136,21 @@ async def generate(prompt: str, system: str = SYSTEM_PROMPT) -> str:
     if provider is None:
         raise LLMError(f"Unknown LLM_PROVIDER '{settings.LLM_PROVIDER}'")
     return await provider(prompt, system)
+
+
+async def translate_query(question: str, language_code: str) -> str | None:
+    """The question in another language, so keyword search can match documents
+    written in it ("master thesis" -> "Masterarbeit"). None if it cannot be done."""
+    language = _LANGUAGE_NAMES.get(language_code)
+    if not language:
+        return None
+    try:
+        translated = await generate(
+            question, system=TRANSLATE_PROMPT.format(language=language)
+        )
+    except LLMError:
+        return None
+    translated = translated.strip().strip('"')
+    if not translated or len(translated) > 3 * len(question) + 200:
+        return None
+    return translated

@@ -6,6 +6,7 @@ from app.database import AsyncSessionLocal
 from app.models.document import Document
 from app.schemas.query import AnswerResponse, QueryRequest, SearchResponse, Source
 from app.services import llm
+from app.services.document_processor import detect_language
 from app.services.retriever import retrieve
 
 
@@ -85,6 +86,16 @@ async def whole_documents(document_id: int | None) -> list[tuple[str, str]] | No
     return [(filename, content) for filename, content in documents]
 
 
+async def document_languages(document_id: int | None) -> list[str]:
+    """Detected languages of the documents a question is asked about."""
+    query = select(Document.language).where(Document.chunk_count > 0).distinct()
+    if document_id is not None:
+        query = query.where(Document.id == document_id)
+    async with AsyncSessionLocal() as session:
+        rows = (await session.execute(query)).scalars().all()
+    return sorted(language for language in rows if language and language != "unknown")
+
+
 NO_CONTEXT_ANSWER = "I could not find anything relevant in the uploaded documents."
 
 
@@ -102,6 +113,16 @@ async def ask_question(request: QueryRequest):
     if rewritten.strip().lower() != request.question.strip().lower():
         questions.append(rewritten)
 
+    # Documents in another language than the question are matched well by
+    # meaning but not by keyword, so also search with the question translated
+    # into each other language present.
+    question_language = detect_language(rewritten)
+    for language in await document_languages(request.document_id):
+        if language != question_language:
+            translated = await llm.translate_query(rewritten, language)
+            if translated and translated.strip().lower() not in {q.strip().lower() for q in questions}:
+                questions.append(translated)
+
     sources = await find_sources(request, questions=questions, expand=True)
 
     if not sources:
@@ -117,7 +138,12 @@ async def ask_question(request: QueryRequest):
             (s.filename or f"document {s.document_id}", s.text) for s in sources
         ]
         answer = await llm.generate(
-            llm.build_prompt(request.question, passages, history)
+            llm.build_prompt(
+                request.question,
+                passages,
+                history,
+                answer_language=detect_language(request.question),
+            )
         )
     except llm.LLMError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

@@ -71,6 +71,12 @@ def test_prompt_labels_passages_with_their_file():
     assert prompt.endswith("Question: Why?")
 
 
+def test_prompt_names_the_answer_language():
+    prompt = llm.build_prompt("Wie lange?", [("a.txt", "It takes 45 minutes.")], answer_language="de")
+    assert prompt.endswith("Answer in German.")
+    assert llm.build_prompt("x", [("a", "b")], answer_language="unknown").endswith("Question: x")
+
+
 def _capture_prompt(monkeypatch):
     seen = {}
 
@@ -135,7 +141,7 @@ def test_follow_up_question_is_resolved_before_searching(client, doc_id, monkeyp
     # The rewritten question found the right document, and the model saw the conversation.
     assert "warranty.txt" in [s["filename"] for s in response.json()["sources"]]
     assert "Conversation so far:" in answer[1]
-    assert answer[1].endswith("Question: How long is it?")
+    assert "Question: How long is it?" in answer[1]
 
 
 def test_no_history_means_no_rewrite_call(client, doc_id, monkeypatch):
@@ -177,6 +183,49 @@ def test_new_topic_survives_a_wrong_rewrite(client, doc_id, monkeypatch):
     assert response.json()["sources"][0]["filename"] == "recipe.txt"
 
 
+def test_question_is_also_searched_in_the_other_document_language(client, monkeypatch):
+    """An English question must reach a German document by keyword too."""
+    doc = upload(
+        client,
+        "pruefung.txt",
+        "Das Modul Masterarbeit umfasst 30 Leistungspunkte und wird von zwei Prüfern bewertet.",
+    ).json()
+    assert doc["language"] == "de"
+
+    calls = []
+
+    async def fake_generate(prompt, system=llm.SYSTEM_PROMPT):
+        calls.append(system)
+        if system.startswith("Translate"):
+            assert "German" in system
+            return "Wie viele Leistungspunkte hat die Masterarbeit?"
+        return "30"
+
+    monkeypatch.setattr(llm, "generate", fake_generate)
+
+    response = client.post(
+        "/query/ask",
+        json={"question": "How many credits is the master thesis?", "document_id": doc["id"]},
+    )
+
+    assert response.status_code == 200
+    assert any(system.startswith("Translate") for system in calls)
+    assert response.json()["sources"][0]["filename"] == "pruefung.txt"
+
+
+def test_no_translation_when_languages_match(client, doc_id, monkeypatch):
+    systems = []
+
+    async def fake_generate(prompt, system=llm.SYSTEM_PROMPT):
+        systems.append(system)
+        return "ok"
+
+    monkeypatch.setattr(llm, "generate", fake_generate)
+    client.post("/query/ask", json={"question": "How long is the warranty?", "document_id": doc_id})
+
+    assert not any(system.startswith("Translate") for system in systems)
+
+
 @pytest.mark.anyio
 async def test_unreachable_ollama_raises_llm_error(monkeypatch):
     monkeypatch.setattr(llm.settings, "OLLAMA_BASE_URL", "http://127.0.0.1:1")
@@ -187,3 +236,27 @@ async def test_unreachable_ollama_raises_llm_error(monkeypatch):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_rewrite_only_sees_the_latest_exchange(monkeypatch):
+    """With the whole conversation, small models rewrite an older question instead."""
+    seen = {}
+
+    async def fake_generate(prompt, system=llm.SYSTEM_PROMPT):
+        seen["prompt"] = prompt
+        return "What is the notice period of the rental contract?"
+
+    monkeypatch.setattr(llm, "generate", fake_generate)
+    history = [
+        ("user", "What is the content of the security module?"),
+        ("assistant", "It covers attacks and cryptography."),
+        ("user", "How high is the rent?"),
+        ("assistant", "The rent is 480 euros."),
+    ]
+
+    await llm.standalone_question("and the notice period?", history)
+
+    assert "security module" not in seen["prompt"]
+    assert "How high is the rent?" in seen["prompt"]
+    assert seen["prompt"].endswith("Question to rewrite: and the notice period?")

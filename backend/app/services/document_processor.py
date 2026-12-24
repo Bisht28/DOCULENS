@@ -52,16 +52,16 @@ class DocumentProcessor:
     def __init__(self):
         self._ocr_reader = None
 
-        self.language_detector = (
-            LanguageDetectorBuilder
-            .from_languages(
-                Language.ENGLISH,
-                Language.GERMAN,
-                Language.FRENCH,
-                Language.SPANISH,
-            )
-            .build()
-        )
+        self.language_detector = self.build_language_detector()
+
+    @staticmethod
+    def build_language_detector():
+        return LanguageDetectorBuilder.from_languages(
+            Language.ENGLISH,
+            Language.GERMAN,
+            Language.FRENCH,
+            Language.SPANISH,
+        ).build()
 
     @property
     def ocr_reader(self):
@@ -118,3 +118,16 @@ class DocumentProcessor:
             return "unknown"
 
         return detected.iso_code_639_1.name.lower()
+
+_detector = None
+
+
+def detect_language(text: str) -> str:
+    """ISO 639-1 code of the text's language, or "unknown"; shared with the query path."""
+    global _detector
+    if _detector is None:
+        _detector = DocumentProcessor.build_language_detector()
+    if not text.strip():
+        return "unknown"
+    detected = _detector.detect_language_of(text)
+    return detected.iso_code_639_1.name.lower() if detected else "unknown"
