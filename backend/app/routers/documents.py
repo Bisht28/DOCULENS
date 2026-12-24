@@ -10,7 +10,12 @@ from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models.document import Document
 from app.schemas.document import DocumentResponse, DocumentSummary
-from app.services.document_processor import SUPPORTED_EXTENSIONS, DocumentProcessor
+from app.services.document_processor import (
+    SUPPORTED_EXTENSIONS,
+    DocumentProcessor,
+    OCRUnavailableError,
+)
+from app.services.embedder import EmbeddingError
 from app.services.ingestion import chunk_text
 from app.services.vector_store import get_vector_store
 
@@ -66,6 +71,9 @@ async def upload_document(file: UploadFile = File(...)):
 
     try:
         extracted_text = await run_in_threadpool(processor.extract_text, file_path)
+    except OCRUnavailableError as exc:
+        os.remove(file_path)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         os.remove(file_path)
         raise HTTPException(
@@ -94,11 +102,19 @@ async def upload_document(file: UploadFile = File(...)):
         await session.refresh(document)
 
     if chunks:
-        await run_in_threadpool(
-            get_vector_store().add_document,
-            document.id,
-            chunks,
-        )
+        try:
+            await run_in_threadpool(
+                get_vector_store().add_document,
+                document.id,
+                chunks,
+            )
+        except EmbeddingError as exc:
+            # Don't keep a document that can never be found by search.
+            async with AsyncSessionLocal() as session:
+                await session.delete(await session.get(Document, document.id))
+                await session.commit()
+            os.remove(file_path)
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     return document
 

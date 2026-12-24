@@ -1,0 +1,17 @@
+# Lightweight install for small hosts: embeddings via Cohere, answers via Groq,
+# no image OCR. Local development uses requirements.txt, which adds the models.
+fastapi==0.115.9
+uvicorn[standard]==0.34.2
+pymupdf==1.26.0
+python-docx==1.1.2
+lingua-language-detector==2.1.0
+chromadb==0.5.23
+sqlalchemy==2.0.40
+greenlet==3.5.0
+aiosqlite==0.21.0
+pydantic-settings==2.9.1
+pytest==8.3.5
+httpx==0.28.1
+python-multipart==0.0.20
+numpy==2.2.5
+requests==2.32.3

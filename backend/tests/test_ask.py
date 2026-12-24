@@ -295,7 +295,7 @@ async def test_groq_provider_sends_openai_style_request(monkeypatch):
     assert sent["headers"]["Authorization"] == "Bearer test-key"
     assert sent["body"]["messages"][0]["role"] == "system"
     assert sent["body"]["messages"][1]["content"] == "How many credits?"
-    assert llm.model_name() == "groq/llama-3.1-8b-instant"
+    assert llm.model_name() == "groq/openai/gpt-oss-20b"
 
 
 @pytest.mark.anyio

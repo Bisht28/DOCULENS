@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     # questions where multilingual-e5-small managed 16-20.
     EMBEDDING_MODEL: str = "BAAI/bge-m3"
 
+    # "local" runs EMBEDDING_MODEL in-process (needs ~3 GB RAM); "cohere" uses
+    # Cohere's API instead, for small hosts. The free trial key needs no card.
+    EMBEDDING_PROVIDER: str = "local"
+    COHERE_API_KEY: str = ""
+    COHERE_EMBEDDING_MODEL: str = "embed-multilingual-v3.0"
+    # Smaller language detector, for hosts with little memory.
+    LANGUAGE_DETECTION_LOW_MEMORY: bool = False
+
     # Chunk sizes are in characters. Smaller chunks keep each one about a
     # single point, which retrieves better; the chunk after each hit is added
     # back when building the LLM context.
@@ -48,7 +56,7 @@ class Settings(BaseSettings):
     # Hosted alternative to Ollama, for deployments that cannot run a local
     # model. Set LLM_PROVIDER=groq and GROQ_API_KEY.
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.1-8b-instant"
+    GROQ_MODEL: str = "openai/gpt-oss-20b"
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
 
     MAX_UPLOAD_SIZE_MB: int = 50
@@ -78,7 +86,8 @@ class Settings(BaseSettings):
     def chroma_collection(self) -> str:
         """Collection name tied to how chunks were made, so changing any of
         these settings starts a fresh index instead of mixing incompatible ones."""
-        model = "".join(c if c.isalnum() else "-" for c in self.EMBEDDING_MODEL.split("/")[-1])
+        name = self.COHERE_EMBEDDING_MODEL if self.EMBEDDING_PROVIDER == "cohere" else self.EMBEDDING_MODEL
+        model = "".join(c if c.isalnum() else "-" for c in name.split("/")[-1])
         return f"chunks-{model}-{self.CHUNK_SIZE}-{self.CHUNK_OVERLAP}-v{self.INDEX_VERSION}"[:63]
 
 

@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
 from app.config import settings
+from app.services.embedder import EmbeddingError
 from app.database import AsyncSessionLocal
 from app.models.document import Document
 from app.schemas.query import AnswerResponse, QueryRequest, SearchResponse, Source
@@ -26,15 +27,18 @@ async def find_sources(
     With several `questions`, each is searched and the results are interleaved,
     so every phrasing contributes its best matches.
     """
-    rankings = [
-        await retrieve(
-            question,
-            document_id=request.document_id,
-            top_k=request.top_k,
-            expand=expand,
-        )
-        for question in (questions or [request.question])
-    ]
+    try:
+        rankings = [
+            await retrieve(
+                question,
+                document_id=request.document_id,
+                top_k=request.top_k,
+                expand=expand,
+            )
+            for question in (questions or [request.question])
+        ]
+    except EmbeddingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     hits, seen = [], set()
     for position in range(max((len(r) for r in rankings), default=0)):

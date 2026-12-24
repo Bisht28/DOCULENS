@@ -110,7 +110,10 @@ Settings live in `backend/app/config.py` and can be overridden with environment 
 | Variable | Default | What it does |
 |---|---|---|
 | `LLM_PROVIDER` | `ollama` | `ollama` for a local model, `groq` for the Groq API |
-| `GROQ_API_KEY` / `GROQ_MODEL` | – / `llama-3.1-8b-instant` | Groq credentials and model, when `LLM_PROVIDER=groq` |
+| `GROQ_API_KEY` / `GROQ_MODEL` | – / `openai/gpt-oss-20b` | Groq credentials and model, when `LLM_PROVIDER=groq` |
+| `EMBEDDING_PROVIDER` | `local` | `local` runs `EMBEDDING_MODEL` in-process; `cohere` uses the Cohere API |
+| `COHERE_API_KEY` / `COHERE_EMBEDDING_MODEL` | – / `embed-multilingual-v3.0` | Cohere credentials and model, when `EMBEDDING_PROVIDER=cohere` |
+| `LANGUAGE_DETECTION_LOW_MEMORY` | `false` | Smaller language detector (~45 MB instead of ~215 MB) for small hosts |
 | `OLLAMA_MODEL` | `llama3` | Model that writes the answers |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama is running |
 | `OLLAMA_NUM_CTX` | `8192` | Context window passed to Ollama |
@@ -172,41 +175,42 @@ frontend/
 
 ## Deploying for free
 
-The app can be hosted at no cost by splitting it in three: the frontend on **Vercel**, the backend on a free **Hugging Face Space**, and the answers from **Groq**'s free API instead of a local Ollama. The free setup has limits, listed at the end of this section.
+The app can be hosted at no cost: the frontend on **Vercel**, the backend on **Render**'s free plan, embeddings from **Cohere**'s free trial API, and answers from **Groq**'s free API. Free servers have 512 MB of memory, so the hosted backend uses these APIs instead of local models (`requirements-server.txt`, without torch). It idles at about 165 MB and used about 245 MB with six documents indexed.
 
-### 1. Get a Groq API key
+Hosted this way, it answered 12 of 12 English and German test questions with the right fact. The mismatches (German question on an English document, and the reverse) were all handled.
 
-Sign up at [console.groq.com](https://console.groq.com) and create an API key. Keep it private.
+### 1. Create the API keys
 
-### 2. Deploy the backend to a Hugging Face Space
+- **Cohere:** sign up at [dashboard.cohere.com](https://dashboard.cohere.com); the free trial key is under **API Keys**.
+- **Groq:** sign up at [console.groq.com](https://console.groq.com) → **API Keys** → **Create API Key**.
 
-1. Sign up at [huggingface.co](https://huggingface.co) and create a new Space: **SDK: Docker**, **Hardware: CPU basic (free)**. Name it, for example, `doculens-api`.
-2. In the Space's **Settings → Variables and secrets**, add:
-   - a **secret** `GROQ_API_KEY` with your key;
-   - a **variable** `CORS_ORIGIN_REGEX` set to `https://doculens.*\.vercel\.app` (adjust to your Vercel project name).
-3. Push the `backend/` folder to the Space. From the repository root:
+Keep both private. To try the hosted setup locally, put them in `backend/.env`, which is gitignored:
 
-   ```bash
-   git subtree push --prefix backend https://huggingface.co/spaces/YOUR-HF-USERNAME/doculens-api main
-   ```
+```
+COHERE_API_KEY=...
+GROQ_API_KEY=...
+```
 
-   Git asks for a password: use a Hugging Face access token with write permission.
+### 2. Deploy the backend to Render
 
-The first build takes about 10–15 minutes, because it installs PyTorch and bakes the embedding model into the image. When the Space shows **Running**, `https://YOUR-HF-USERNAME-doculens-api.hf.space/docs` opens the API docs.
+1. Sign up at [render.com](https://render.com) with your GitHub account.
+2. **New → Blueprint**, pick this repository. Render reads [`render.yaml`](render.yaml) and creates the `doculens-api` service on the free plan.
+3. When asked, paste `COHERE_API_KEY` and `GROQ_API_KEY`.
+4. Wait for the deploy to finish; `https://doculens-api.onrender.com/docs` (or the URL Render shows) opens the API docs.
 
 ### 3. Deploy the frontend to Vercel
 
 1. Sign up at [vercel.com](https://vercel.com) with your GitHub account and import this repository.
 2. Set **Root Directory** to `frontend`. Vercel detects Vite.
-3. Add an environment variable `VITE_API_URL` with the Space URL, e.g. `https://YOUR-HF-USERNAME-doculens-api.hf.space`.
-4. Deploy.
+3. Add an environment variable `VITE_API_URL` with the Render URL.
+4. Deploy. The backend accepts requests from any `https://doculens…vercel.app` address (`CORS_ORIGIN_REGEX` in `render.yaml`); change it there if your Vercel project has another name.
 
 ### Limits of the free setup
 
-- **Uploads are not permanent.** Free Spaces have no persistent disk, so uploaded documents disappear whenever the Space restarts or rebuilds. Adding persistent storage (paid) fixes this; the app uses `/data` automatically when it exists.
-- **Sleeps when idle.** A free Space goes to sleep after a period without visits; the first request after that waits 1–2 minutes while it wakes.
-- **Slower indexing.** The free hardware has 2 CPUs, so a long PDF takes noticeably longer to upload than on a laptop.
-- **Groq free-tier limits.** Requests per minute and per day are capped; when hit, the app says so and asks you to retry.
+- **Uploads are not permanent.** Render's free plan has no persistent disk, so uploaded documents disappear whenever the service restarts, redeploys or sleeps.
+- **Sleeps when idle.** After 15 minutes without requests the backend sleeps; the next request waits about a minute while it starts.
+- **No text from images.** Image OCR needs too much memory for the free plan, so the hosted version accepts PDF, Word and text files; image uploads return a clear message.
+- **Rate limits.** Groq's free tier allows a few questions per minute; past that, the app says so and the question works again shortly after. Cohere's trial key allows 1,000 calls a month, and each upload of up to 96 chunks uses one.
 - **Anyone with the link can upload and delete documents.** There is no login, so don't upload anything private to a public deployment.
 
 ## Limitations

@@ -124,6 +124,22 @@ async def _ollama(prompt: str, system: str) -> str:
     return response.json()["message"]["content"].strip()
 
 
+def _groq_body(prompt: str, system: str) -> dict:
+    body = {
+        "model": settings.GROQ_MODEL,
+        "temperature": 0.1,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    # gpt-oss models think before answering; low effort keeps replies quick
+    # and well inside the free tier's token budget.
+    if "gpt-oss" in settings.GROQ_MODEL:
+        body["reasoning_effort"] = "low"
+    return body
+
+
 async def _groq(prompt: str, system: str) -> str:
     """Groq's OpenAI-compatible chat API."""
     if not settings.GROQ_API_KEY:
@@ -133,14 +149,7 @@ async def _groq(prompt: str, system: str) -> str:
             response = await client.post(
                 f"{settings.GROQ_BASE_URL}/chat/completions",
                 headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
-                json={
-                    "model": settings.GROQ_MODEL,
-                    "temperature": 0.1,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": prompt},
-                    ],
-                },
+                json=_groq_body(prompt, system),
             )
     except httpx.HTTPError as exc:
         raise LLMError("Could not reach the Groq API.") from exc

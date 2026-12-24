@@ -1,10 +1,13 @@
 import re
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 import fitz
 from docx import Document as DocxDocument
 from lingua import Language, LanguageDetectorBuilder
+
+from app.config import settings
 
 
 SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg"}
@@ -48,26 +51,39 @@ def clean_pages(pages: list[str]) -> str:
     return "\n".join(cleaned)
 
 
+class OCRUnavailableError(RuntimeError):
+    """Image OCR is not installed (e.g. on small hosted deployments)."""
+
+
 class DocumentProcessor:
     def __init__(self):
         self._ocr_reader = None
 
-        self.language_detector = self.build_language_detector()
+        self.language_detector = shared_language_detector()
 
     @staticmethod
     def build_language_detector():
-        return LanguageDetectorBuilder.from_languages(
+        builder = LanguageDetectorBuilder.from_languages(
             Language.ENGLISH,
             Language.GERMAN,
             Language.FRENCH,
             Language.SPANISH,
-        ).build()
+        )
+        # Low-accuracy mode uses ~45 MB instead of ~215 MB, for small hosts.
+        if settings.LANGUAGE_DETECTION_LOW_MEMORY:
+            builder = builder.with_low_accuracy_mode()
+        return builder.build()
 
     @property
     def ocr_reader(self):
         # EasyOCR loads large models, so only pay for it on the first image.
         if self._ocr_reader is None:
-            from easyocr import Reader
+            try:
+                from easyocr import Reader
+            except ImportError as exc:
+                raise OCRUnavailableError(
+                    "Reading text from images is not available on this server."
+                ) from exc
 
             self._ocr_reader = Reader(["en"], gpu=False)
         return self._ocr_reader
@@ -119,15 +135,15 @@ class DocumentProcessor:
 
         return detected.iso_code_639_1.name.lower()
 
-_detector = None
+@lru_cache(maxsize=1)
+def shared_language_detector():
+    """One detector per process: each holds its language models in memory."""
+    return DocumentProcessor.build_language_detector()
 
 
 def detect_language(text: str) -> str:
     """ISO 639-1 code of the text's language, or "unknown"; shared with the query path."""
-    global _detector
-    if _detector is None:
-        _detector = DocumentProcessor.build_language_detector()
     if not text.strip():
         return "unknown"
-    detected = _detector.detect_language_of(text)
+    detected = shared_language_detector().detect_language_of(text)
     return detected.iso_code_639_1.name.lower() if detected else "unknown"

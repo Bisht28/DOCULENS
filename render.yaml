@@ -1,0 +1,27 @@
+# Render Blueprint: the DocuLens backend on Render's free plan.
+# Embeddings come from Cohere and answers from Groq, so the server needs
+# no local models and fits in 512 MB.
+services:
+  - type: web
+    name: doculens-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements-server.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: EMBEDDING_PROVIDER
+        value: cohere
+      - key: LLM_PROVIDER
+        value: groq
+      - key: LANGUAGE_DETECTION_LOW_MEMORY
+        value: "true"
+      - key: CORS_ORIGIN_REGEX
+        value: https://doculens.*\.vercel\.app
+      - key: COHERE_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
