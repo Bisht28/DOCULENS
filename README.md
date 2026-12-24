@@ -5,7 +5,7 @@ Ask questions about your documents and get answers with the passages they came f
 DocuLens is a multilingual document Q&A app (retrieval-augmented generation). You upload PDFs, Word files, text files or scanned images; it extracts the text, indexes it, and answers questions in English or German using a local LLM. Everything runs on your own machine, so documents never leave it.
 
 
-**Live demo:** https://doculens-ochre.vercel.app (free hosting: the first request after a quiet spell takes about a minute while the backend wakes up, and uploads are cleared when it restarts).
+**Live demo:** https://doculens-studio.vercel.app (free hosting: the first request after a quiet spell takes about a minute while the backend wakes up, and uploads are cleared when it restarts).
 
 ## Features
 
