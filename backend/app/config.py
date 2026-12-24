@@ -12,11 +12,14 @@ class Settings(BaseSettings):
     APP_NAME: str = "DocuLens"
     APP_VERSION: str = "1.0.0"
 
-    DATABASE_URL: str = f"sqlite+aiosqlite:///{BASE_DIR / 'doculens.db'}"
     SQL_ECHO: bool = False
 
-    UPLOAD_DIR: str = str(BASE_DIR / "uploads")
-    CHROMA_DB_DIR: str = str(BASE_DIR / "chroma_db")
+    # Where the database, index and uploads live. Defaults to the backend
+    # folder; a deployment points it at its writable volume.
+    DATA_DIR: str = str(BASE_DIR)
+    DATABASE_URL: str = ""
+    UPLOAD_DIR: str = ""
+    CHROMA_DB_DIR: str = ""
 
     # Multilingual retrieval model. Measured on a German regulations PDF with
     # German and English questions, bge-m3 found the right passage for 24/24
@@ -42,16 +45,34 @@ class Settings(BaseSettings):
     # Ollama defaults to a small context window and silently drops what does not fit.
     OLLAMA_NUM_CTX: int = 8192
 
+    # Hosted alternative to Ollama, for deployments that cannot run a local
+    # model. Set LLM_PROVIDER=groq and GROQ_API_KEY.
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "llama-3.1-8b-instant"
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+
     MAX_UPLOAD_SIZE_MB: int = 50
 
     CORS_ORIGINS: list[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+    # Extra allowed origins as a regex, e.g. r"https://doculens.*\.vercel\.app"
+    # to cover Vercel's preview URLs too.
+    CORS_ORIGIN_REGEX: str | None = None
 
     # Bump when text extraction or chunking changes in a way that makes
     # existing indexes stale.
     INDEX_VERSION: int = 2
+
+    def model_post_init(self, __context) -> None:
+        data = Path(self.DATA_DIR)
+        if not self.DATABASE_URL:
+            self.DATABASE_URL = f"sqlite+aiosqlite:///{data / 'doculens.db'}"
+        if not self.UPLOAD_DIR:
+            self.UPLOAD_DIR = str(data / "uploads")
+        if not self.CHROMA_DB_DIR:
+            self.CHROMA_DB_DIR = str(data / "chroma_db")
 
     @property
     def chroma_collection(self) -> str:

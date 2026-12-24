@@ -109,6 +109,8 @@ Settings live in `backend/app/config.py` and can be overridden with environment 
 
 | Variable | Default | What it does |
 |---|---|---|
+| `LLM_PROVIDER` | `ollama` | `ollama` for a local model, `groq` for the Groq API |
+| `GROQ_API_KEY` / `GROQ_MODEL` | – / `llama-3.1-8b-instant` | Groq credentials and model, when `LLM_PROVIDER=groq` |
 | `OLLAMA_MODEL` | `llama3` | Model that writes the answers |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama is running |
 | `OLLAMA_NUM_CTX` | `8192` | Context window passed to Ollama |
@@ -117,7 +119,8 @@ Settings live in `backend/app/config.py` and can be overridden with environment 
 | `TOP_K` | `6` | Passages retrieved per question |
 | `FULL_CONTEXT_CHARS` | `12000` | Below this total size, documents are sent to the model whole |
 | `MAX_UPLOAD_SIZE_MB` | `50` | Upload size limit |
-| `DATABASE_URL` | `backend/doculens.db` | SQLite database location |
+| `DATA_DIR` | `backend/` | Folder for the database, index and uploads |
+| `CORS_ORIGIN_REGEX` | – | Extra allowed frontend origins, e.g. your Vercel URLs |
 
 Changing the embedding model or chunk settings is safe: the index is stored under a name tied to those settings, and on the next start every document is re-indexed automatically.
 
@@ -166,6 +169,45 @@ frontend/
     hooks/, lib/api.js   API calls
     store/               Conversation state
 ```
+
+## Deploying for free
+
+The app can be hosted at no cost by splitting it in three: the frontend on **Vercel**, the backend on a free **Hugging Face Space**, and the answers from **Groq**'s free API instead of a local Ollama. The free setup has limits, listed at the end of this section.
+
+### 1. Get a Groq API key
+
+Sign up at [console.groq.com](https://console.groq.com) and create an API key. Keep it private.
+
+### 2. Deploy the backend to a Hugging Face Space
+
+1. Sign up at [huggingface.co](https://huggingface.co) and create a new Space: **SDK: Docker**, **Hardware: CPU basic (free)**. Name it, for example, `doculens-api`.
+2. In the Space's **Settings → Variables and secrets**, add:
+   - a **secret** `GROQ_API_KEY` with your key;
+   - a **variable** `CORS_ORIGIN_REGEX` set to `https://doculens.*\.vercel\.app` (adjust to your Vercel project name).
+3. Push the `backend/` folder to the Space. From the repository root:
+
+   ```bash
+   git subtree push --prefix backend https://huggingface.co/spaces/YOUR-HF-USERNAME/doculens-api main
+   ```
+
+   Git asks for a password: use a Hugging Face access token with write permission.
+
+The first build takes about 10–15 minutes, because it installs PyTorch and bakes the embedding model into the image. When the Space shows **Running**, `https://YOUR-HF-USERNAME-doculens-api.hf.space/docs` opens the API docs.
+
+### 3. Deploy the frontend to Vercel
+
+1. Sign up at [vercel.com](https://vercel.com) with your GitHub account and import this repository.
+2. Set **Root Directory** to `frontend`. Vercel detects Vite.
+3. Add an environment variable `VITE_API_URL` with the Space URL, e.g. `https://YOUR-HF-USERNAME-doculens-api.hf.space`.
+4. Deploy.
+
+### Limits of the free setup
+
+- **Uploads are not permanent.** Free Spaces have no persistent disk, so uploaded documents disappear whenever the Space restarts or rebuilds. Adding persistent storage (paid) fixes this; the app uses `/data` automatically when it exists.
+- **Sleeps when idle.** A free Space goes to sleep after a period without visits; the first request after that waits 1–2 minutes while it wakes.
+- **Slower indexing.** The free hardware has 2 CPUs, so a long PDF takes noticeably longer to upload than on a laptop.
+- **Groq free-tier limits.** Requests per minute and per day are capped; when hit, the app says so and asks you to retry.
+- **Anyone with the link can upload and delete documents.** There is no login, so don't upload anything private to a public deployment.
 
 ## Limitations
 

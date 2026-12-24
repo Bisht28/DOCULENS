@@ -8,6 +8,8 @@ sentence-transformers==4.1.0
 chromadb==0.5.23
 transformers==4.46.3
 torch==2.7.0
+# Must match torch; easyocr would otherwise pull in a mismatched build.
+torchvision==0.22.0
 sqlalchemy==2.0.40
 greenlet==3.5.0
 aiosqlite==0.21.0

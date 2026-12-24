@@ -124,11 +124,43 @@ async def _ollama(prompt: str, system: str) -> str:
     return response.json()["message"]["content"].strip()
 
 
-_PROVIDERS = {"ollama": _ollama}
+async def _groq(prompt: str, system: str) -> str:
+    """Groq's OpenAI-compatible chat API."""
+    if not settings.GROQ_API_KEY:
+        raise LLMError("LLM_PROVIDER is 'groq' but GROQ_API_KEY is not set.")
+    try:
+        async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT_SECONDS) as client:
+            response = await client.post(
+                f"{settings.GROQ_BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
+                json={
+                    "model": settings.GROQ_MODEL,
+                    "temperature": 0.1,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": prompt},
+                    ],
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise LLMError("Could not reach the Groq API.") from exc
+
+    if response.status_code == 429:
+        raise LLMError("The Groq free-tier rate limit was reached. Try again in a minute.")
+    if response.status_code != 200:
+        raise LLMError(
+            f"Groq returned {response.status_code} for model "
+            f"'{settings.GROQ_MODEL}': {response.text[:200]}"
+        )
+    return response.json()["choices"][0]["message"]["content"].strip()
+
+
+_PROVIDERS = {"ollama": _ollama, "groq": _groq}
 
 
 def model_name() -> str:
-    return f"{settings.LLM_PROVIDER}/{settings.OLLAMA_MODEL}"
+    model = settings.GROQ_MODEL if settings.LLM_PROVIDER == "groq" else settings.OLLAMA_MODEL
+    return f"{settings.LLM_PROVIDER}/{model}"
 
 
 async def generate(prompt: str, system: str = SYSTEM_PROMPT) -> str:

@@ -260,3 +260,47 @@ async def test_rewrite_only_sees_the_latest_exchange(monkeypatch):
     assert "security module" not in seen["prompt"]
     assert "How high is the rent?" in seen["prompt"]
     assert seen["prompt"].endswith("Question to rewrite: and the notice period?")
+
+
+@pytest.mark.anyio
+async def test_groq_provider_sends_openai_style_request(monkeypatch):
+    sent = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": " Thirty credits. "}}]}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers, json):
+            sent.update(url=url, headers=headers, body=json)
+            return FakeResponse()
+
+    monkeypatch.setattr(llm.settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(llm.settings, "GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(llm.httpx, "AsyncClient", FakeClient)
+
+    assert await llm.generate("How many credits?") == "Thirty credits."
+    assert sent["url"].endswith("/chat/completions")
+    assert sent["headers"]["Authorization"] == "Bearer test-key"
+    assert sent["body"]["messages"][0]["role"] == "system"
+    assert sent["body"]["messages"][1]["content"] == "How many credits?"
+    assert llm.model_name() == "groq/llama-3.1-8b-instant"
+
+
+@pytest.mark.anyio
+async def test_groq_without_key_is_a_clear_error(monkeypatch):
+    monkeypatch.setattr(llm.settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(llm.settings, "GROQ_API_KEY", "")
+    with pytest.raises(llm.LLMError, match="GROQ_API_KEY"):
+        await llm.generate("hello")
