@@ -19,6 +19,9 @@ router = APIRouter(
 )
 
 
+RRF_K = 60
+
+
 async def find_sources(
     request: QueryRequest,
     questions: list[str] | None = None,
@@ -26,8 +29,7 @@ async def find_sources(
 ) -> list[Source]:
     """Retrieve matching chunks and label each with its document's filename.
 
-    With several `questions`, each is searched and the results are interleaved,
-    so every phrasing contributes its best matches.
+    With several `questions`, each is searched and the rankings are fused.
     """
     try:
         rankings = [
@@ -42,15 +44,17 @@ async def find_sources(
     except EmbeddingError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    hits, seen = [], set()
-    for position in range(max((len(r) for r in rankings), default=0)):
-        for ranking in rankings:
-            if position < len(ranking):
-                hit = ranking[position]
-                key = (hit["document_id"], hit["chunk_index"])
-                if key not in seen:
-                    seen.add(key)
-                    hits.append(hit)
+    # Merge the rankings with reciprocal rank fusion: a passage that several
+    # phrasings agree on rises above one that only a single phrasing found.
+    scores: dict[tuple[int, int], float] = {}
+    best: dict[tuple[int, int], dict] = {}
+    for ranking in rankings:
+        for rank, hit in enumerate(ranking):
+            key = (hit["document_id"], hit["chunk_index"])
+            scores[key] = scores.get(key, 0.0) + 1.0 / (RRF_K + rank + 1)
+            best.setdefault(key, hit)
+    order = sorted(scores, key=scores.get, reverse=True)
+    hits = [best[key] for key in order]
     hits = hits[: (request.top_k or settings.TOP_K) + 2 * (len(rankings) - 1)]
 
     if not hits:
