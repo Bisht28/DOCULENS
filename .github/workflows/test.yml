@@ -33,7 +33,14 @@ jobs:
           key: hf-bge-m3
 
       - name: Run tests
-        run: pytest -v
+        # On failure, repeat the end of the output as an annotation so it is
+        # readable on the run page without opening the full log.
+        run: |
+          set -o pipefail
+          pytest -v 2>&1 | tee pytest.log || {
+            tail -40 pytest.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g' | sed 's/^/::error title=pytest::/'
+            exit 1
+          }
 
   frontend:
     runs-on: ubuntu-latest
