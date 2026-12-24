@@ -304,3 +304,62 @@ async def test_groq_without_key_is_a_clear_error(monkeypatch):
     monkeypatch.setattr(llm.settings, "GROQ_API_KEY", "")
     with pytest.raises(llm.LLMError, match="GROQ_API_KEY"):
         await llm.generate("hello")
+
+
+@pytest.mark.anyio
+async def test_groq_falls_back_to_next_model_when_rate_limited(monkeypatch):
+    tried = []
+
+    class FakeResponse:
+        def __init__(self, status_code):
+            self.status_code = status_code
+            self.text = ""
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Thirty."}}]}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers, json):
+            tried.append(json["model"])
+            return FakeResponse(429 if json["model"] == "first" else 200)
+
+    monkeypatch.setattr(llm.settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(llm.settings, "GROQ_API_KEY", "key")
+    monkeypatch.setattr(llm.settings, "GROQ_MODEL", "first, second")
+    monkeypatch.setattr(llm.httpx, "AsyncClient", FakeClient)
+
+    assert await llm.generate("q") == "Thirty."
+    assert tried == ["first", "second"]
+
+
+@pytest.mark.anyio
+async def test_groq_all_models_rate_limited_is_a_clear_error(monkeypatch):
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers, json):
+            return type("R", (), {"status_code": 429, "text": ""})()
+
+    monkeypatch.setattr(llm.settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(llm.settings, "GROQ_API_KEY", "key")
+    monkeypatch.setattr(llm.settings, "GROQ_MODEL", "a,b")
+    monkeypatch.setattr(llm.httpx, "AsyncClient", FakeClient)
+
+    with pytest.raises(llm.LLMError, match="quota"):
+        await llm.generate("q")

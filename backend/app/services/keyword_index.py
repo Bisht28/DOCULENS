@@ -24,14 +24,32 @@ por para del al se no más cómo cuál este esta estos estas su sus lo
 """.split())
 
 _TOKEN = re.compile(r"\w+", re.UNICODE)
+_HYPHENATED = re.compile(r"\w+(?:-\w+)+", re.UNICODE)
+
+# Credit points are written "LP" in German regulations but asked about as
+# "Leistungspunkte", "credits" or "ECTS"; all map to one extra token.
+_SYNONYMS = {
+    word: "creditpoints"
+    for word in (
+        "lp", "leistungspunkt", "leistungspunkte", "leistungspunkten",
+        "ects", "credit", "credits", "kreditpunkte", "cp",
+    )
+}
 
 
 def tokenize(text: str) -> list[str]:
-    return [
+    text = text.lower()
+    tokens = [
         token
-        for token in _TOKEN.findall(text.lower())
+        for token in _TOKEN.findall(text)
         if token not in STOPWORDS and len(token) > 1
     ]
+    # German writes compounds both ways ("Master-Arbeit" / "Masterarbeit"),
+    # so a hyphenated word also counts as its joined form.
+    tokens += [word.replace("-", "") for word in _HYPHENATED.findall(text)]
+    # Abbreviations a question rarely uses the same way as the document.
+    tokens += [_SYNONYMS[token] for token in tokens if token in _SYNONYMS]
+    return tokens
 
 
 class KeywordIndex:

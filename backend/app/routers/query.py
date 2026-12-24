@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
@@ -67,6 +69,26 @@ async def find_sources(
     ]
 
 
+# A new clause that starts with a question word, after "and"/"und" or a
+# comma or semicolon, marks a second question inside the same sentence.
+_QUESTION_WORDS = (
+    r"how|what|when|where|who|which|why|is|are|do|does|can|"
+    r"wie|was|wann|wo|wer|welche[rsmn]?|warum|ist|sind|gibt|kann|muss"
+)
+_SECOND_QUESTION = re.compile(
+    rf"\s*(?:,|;|\?)?\s*\b(?:and|und|,|;)\s+(?=(?:{_QUESTION_WORDS})\b)"
+    rf"|\?\s+(?=\S)",
+    re.IGNORECASE,
+)
+
+
+def split_question(question: str) -> list[str]:
+    """The separate questions inside a multi-part question; [] if it has one."""
+    parts = [p.strip(" ,;?") for p in _SECOND_QUESTION.split(question)]
+    parts = [p + "?" for p in parts if len(p.split()) >= 3]
+    return parts if len(parts) > 1 else []
+
+
 @router.post("/", response_model=SearchResponse)
 async def semantic_search(request: QueryRequest):
     """Return the chunks most relevant to the question, best first."""
@@ -126,6 +148,14 @@ async def ask_question(request: QueryRequest):
             translated = await llm.translate_query(rewritten, language)
             if translated and translated.strip().lower() not in {q.strip().lower() for q in questions}:
                 questions.append(translated)
+
+    # A question asking two things ("how many credits, and how long?") has
+    # one embedding that sits between both topics and can miss either, so
+    # each part is searched on its own as well.
+    for question in list(questions):
+        for part in split_question(question):
+            if part.lower() not in {q.strip().lower() for q in questions}:
+                questions.append(part)
 
     sources = await find_sources(request, questions=questions, expand=True)
 

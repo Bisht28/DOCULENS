@@ -19,6 +19,10 @@ services:
         value: groq
       - key: LANGUAGE_DETECTION_LOW_MEMORY
         value: "true"
+      # gpt-oss has a far larger context than local llama3, so it can take
+      # more passages; this catches answers that rank just below the top 6.
+      - key: TOP_K
+        value: "10"
       - key: CORS_ORIGIN_REGEX
         value: https://doculens.*\.vercel\.app
       - key: COHERE_API_KEY

@@ -56,7 +56,8 @@ class Settings(BaseSettings):
     # Hosted alternative to Ollama, for deployments that cannot run a local
     # model. Set LLM_PROVIDER=groq and GROQ_API_KEY.
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "openai/gpt-oss-20b"
+    # Tried in order; the next is used when one hits its free daily limit.
+    GROQ_MODEL: str = "openai/gpt-oss-20b,openai/gpt-oss-120b,qwen/qwen3.8-27b"
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
 
     MAX_UPLOAD_SIZE_MB: int = 50
