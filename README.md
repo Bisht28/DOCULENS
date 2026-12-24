@@ -33,15 +33,13 @@ Upload documents, ask questions in English or German, and get answers grounded i
 flowchart TB
     subgraph Ingestion
         direction LR
-        A[Upload] --> B[Extract & clean] --> C[Chunk] --> D[Embed] --> E[(ChromaDB)]
-        C --> F[(BM25 index)]
+        A[Upload] --> B[Extract & clean] --> C[Chunk] --> D[Embed & index<br/>ChromaDB + BM25]
     end
     subgraph Answering
         direction LR
-        Q[Question] --> R[Rewrite & translate] --> S[Hybrid search] --> L[LLM] --> O[Answer + sources]
+        Q[Question] --> R[Rewrite & translate] --> S[Hybrid search<br/>+ rank fusion] --> L[LLM] --> O[Answer + sources]
     end
-    E -.-> S
-    F -.-> S
+    Ingestion ~~~ Answering
 ```
 
 The embedding model and the LLM are pluggable:
