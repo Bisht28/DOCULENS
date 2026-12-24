@@ -71,7 +71,7 @@ class CohereEmbedder:
                     },
                     timeout=60,
                 )
-            except requests.RequestException as exc:
+            except (requests.RequestException, ValueError) as exc:
                 raise EmbeddingError("Could not reach the Cohere API.") from exc
             if response.status_code == 429:
                 raise EmbeddingError("The Cohere trial rate limit was reached. Try again in a minute.")

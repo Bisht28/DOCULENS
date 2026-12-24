@@ -41,3 +41,11 @@ def test_cohere_rate_limit_is_a_clear_error(monkeypatch):
 def test_cohere_without_key_is_a_clear_error():
     with pytest.raises(embedder.EmbeddingError, match="COHERE_API_KEY"):
         embedder.CohereEmbedder("m", "").embed_query("q")
+
+
+def test_api_keys_are_stripped_of_whitespace():
+    from app.config import Settings
+
+    settings = Settings(COHERE_API_KEY="abc\n", GROQ_API_KEY="  xyz \n")
+    assert settings.COHERE_API_KEY == "abc"
+    assert settings.GROQ_API_KEY == "xyz"

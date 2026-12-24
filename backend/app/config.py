@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     INDEX_VERSION: int = 2
 
     def model_post_init(self, __context) -> None:
+        # Keys pasted into a dashboard often carry a trailing newline, which
+        # makes them invalid in an HTTP header.
+        self.GROQ_API_KEY = self.GROQ_API_KEY.strip()
+        self.COHERE_API_KEY = self.COHERE_API_KEY.strip()
         data = Path(self.DATA_DIR)
         if not self.DATABASE_URL:
             self.DATABASE_URL = f"sqlite+aiosqlite:///{data / 'doculens.db'}"
