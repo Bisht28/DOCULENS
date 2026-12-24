@@ -30,18 +30,18 @@ Upload documents, ask questions in English or German, and get answers grounded i
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Ingestion
-        A[Upload] --> B[Extract & clean text] --> C[Chunk] --> D[Embed]
-        D --> E[(ChromaDB)]
+        direction LR
+        A[Upload] --> B[Extract & clean] --> C[Chunk] --> D[Embed] --> E[(ChromaDB)]
         C --> F[(BM25 index)]
     end
     subgraph Answering
-        Q[Question] --> R[Rewrite follow-ups<br/>& translate] --> S[Hybrid search<br/>+ rank fusion]
-        E --> S
-        F --> S
-        S --> L[LLM] --> O[Answer + sources]
+        direction LR
+        Q[Question] --> R[Rewrite & translate] --> S[Hybrid search] --> L[LLM] --> O[Answer + sources]
     end
+    E -.-> S
+    F -.-> S
 ```
 
 The embedding model and the LLM are pluggable:
